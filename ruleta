@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<title>Ruleta Europea Realista</title>
+<style>
+body { background:#101010; color:white; font-family:Arial; text-align:center; padding:20px; }
+canvas { background:#222; display:block; margin:0 auto; border-radius:50%; }
+button { margin-top:20px; padding:10px 20px; font-size:18px; border:none; border-radius:8px; cursor:pointer; background:#28a745; color:white; }
+table { margin:20px auto; border-collapse:collapse; width:300px; }
+table, th, td { border:1px solid white; }
+th, td { padding:8px; text-align:center; }
+input[type=number], select, input[type=text] { font-size:16px; padding:5px; border-radius:5px; margin-left:10px; }
+#resultadoApuesta { font-size:22px; margin-top:15px; min-height:28px; white-space:pre-wrap; }
+#saldo { font-size:20px; margin:15px 0; }
+</style>
+</head>
+<body>
+
+<h1>🎰 Ruleta Europea Realista</h1>
+<canvas id="ruletaCanvas" width="500" height="500"></canvas>
+
+<div>
+<label>Número (0-36):</label>
+<input type="number" id="apuestaNum" min="0" max="36" value="0">
+<label>Color:</label>
+<select id="apuestaColor">
+    <option value="">-- Ninguno --</option>
+    <option value="rojo">Rojo</option>
+    <option value="negro">Negro</option>
+    <option value="verde">Verde</option>
+</select>
+<label>Fichas:</label>
+<input type="number" id="cantidadFichas" min="1" value="10">
+</div>
+
+<button onclick="girarRuleta()">GIRAR RULETA</button>
+
+<div>
+<label>Ingresa código:</label>
+<input type="text" id="codigoSecreto">
+<button onclick="canjearCodigo()">Canjear</button>
+</div>
+
+<div id="resultadoApuesta"></div>
+<div id="saldo" data-fichas="100">Saldo de fichas: 100</div>
+
+<h2>Últimos 7 Números Ganadores</h2>
+<table id="tablaResultados">
+<tr><th>#</th><th>Número</th></tr>
+</table>
+
+<script>
+(function(){
+const canvas = document.getElementById("ruletaCanvas");
+const ctx = canvas.getContext("2d");
+const R = canvas.width/2;
+
+// Secuencia real de ruleta europea
+const numeros = [0,32,15,19,4,21,2,25,17,34,6,27,13,36,11,30,8,23,10,5,24,16,33,1,20,14,31,9,22,18,29,7,28,12,35,3,26];
+const rojo = [1,3,5,7,9,12,14,16,18,19,21,23,25,27,30,32,34,36];
+const segmentoAng = 2*Math.PI / numeros.length;
+
+// Variables de animación
+let anguloRuleta = 0;
+let anguloBola = 0;
+let velocidadBola = 0;
+let girando = false;
+let resultados = [];
+let numeroGanador = null;
+let rebotes = 0;
+let reboteFase = 0;
+
+// Variables para código rojo
+let codigoRojoActivado = false;
+let numeroRojoForzado = null;
+
+function colorNumero(num){
+    if(num===0) return "verde";
+    return rojo.includes(num) ? "rojo" : "negro";
+}
+
+function dibujarRuleta(){
+    for(let i=0;i<numeros.length;i++){
+        const start = i*segmentoAng + anguloRuleta;
+        const end = start + segmentoAng;
+        ctx.beginPath();
+        const c = colorNumero(numeros[i]);
+        ctx.fillStyle = c==="rojo" ? "#d62828" : c==="negro" ? "#003049" : "#1db954";
+        ctx.moveTo(R,R);
+        ctx.arc(R,R,R,start,end);
+        ctx.lineTo(R,R);
+        ctx.fill();
+        ctx.save();
+        ctx.translate(R,R);
+        ctx.rotate(start + segmentoAng/2);
+        ctx.fillStyle = "white";
+        ctx.font = "20px Arial";
+        ctx.fillText(numeros[i], R-50,10);
+        ctx.restore();
+    }
+    ctx.beginPath();
+    ctx.fillStyle = "black";
+    ctx.arc(R,R,40,0,2*Math.PI);
+    ctx.fill();
+}
+
+function dibujarBola(){
+    const radioBase = R-30;
+    let radio = radioBase;
+    if(!girando && rebotes>0){
+        radio -= Math.sin(reboteFase*Math.PI)*15;
+    }
+    const x = R + Math.cos(anguloBola)*radio;
+    const y = R + Math.sin(anguloBola)*radio;
+    ctx.beginPath();
+    ctx.fillStyle = "white";
+    ctx.shadowColor = "yellow";
+    ctx.shadowBlur = 15;
+    ctx.arc(x,y,12,0,2*Math.PI);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+}
+
+function animar(){
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    dibujarRuleta();
+    dibujarBola();
+
+    if(girando){
+        anguloRuleta += 0.002;
+
+        if(codigoRojoActivado){
+            // Girar suavemente la bola hacia el número rojo forzado
+            const indexNumero = numeros.indexOf(numeroRojoForzado);
+            const anguloObjetivo = indexNumero * segmentoAng + segmentoAng/2;
+            let diff = anguloObjetivo - anguloBola;
+            diff = ((diff + Math.PI) % (2*Math.PI)) - Math.PI; // camino más corto
+            anguloBola += diff * 0.05; 
+            velocidadBola *= 0.98;
+            if(Math.abs(diff) < 0.005 && velocidadBola < 0.002){
+                girando = false;
+                rebotes = 3;
+                reboteFase = 0;
+                numeroGanador = numeroRojoForzado;
+                codigoRojoActivado = false;
+                numeroRojoForzado = null;
+            }
+
+        } else {
+            anguloBola += velocidadBola;
+            velocidadBola *= 0.985;
+            if(velocidadBola < 0.002){
+                girando = false;
+                rebotes = 3;
+                reboteFase = 0;
+                let angB = (anguloBola - anguloRuleta) % (2*Math.PI);
+                angB = (angB + 2*Math.PI) % (2*Math.PI);
+                const index = Math.floor(angB / segmentoAng);
+                const indexCorrecto = (index + numeros.length) % numeros.length;
+                numeroGanador = numeros[indexCorrecto];
+            }
+        }
+    } else if(rebotes>0){
+        reboteFase += 0.1;
+        if(reboteFase>=1){
+            rebotes--;
+            reboteFase=0;
+        }
+        if(rebotes===0 && numeroGanador!==null){
+            procesarResultado(numeroGanador);
+        }
+    }
+
+    requestAnimationFrame(animar);
+}
+
+window.girarRuleta = function(){
+    if(girando || rebotes>0) return;
+
+    const num = parseInt(document.getElementById("apuestaNum").value);
+    const color = document.getElementById("apuestaColor").value;
+    const fichas = parseInt(document.getElementById("cantidadFichas").value);
+
+    const saldoDiv = document.getElementById("saldo");
+    let saldo = parseInt(saldoDiv.getAttribute("data-fichas"));
+
+    if(isNaN(num)||num<0||num>36){alert("Número inválido");return;}
+    if(isNaN(fichas)||fichas<1){alert("Fichas inválidas");return;}
+    if(fichas>saldo){alert("No tienes suficientes fichas");return;}
+
+    saldo -= fichas;
+    saldoDiv.setAttribute("data-fichas",saldo);
+    saldoDiv.innerText = "Saldo de fichas: "+saldo;
+
+    velocidadBola = 0.2 + Math.random()*0.3;
+    anguloBola = Math.random()*2*Math.PI;
+
+    girando = true;
+
+    saldoDiv.dataset.apuestaNum = num;
+    saldoDiv.dataset.apuestaColor = color;
+    saldoDiv.dataset.apuestaFichas = fichas;
+
+    document.getElementById("resultadoApuesta").innerText="";
+}
+
+window.procesarResultado = function(numero){
+    const saldoDiv = document.getElementById("saldo");
+    let saldo = parseInt(saldoDiv.getAttribute("data-fichas"));
+
+    const apuestaNum = parseInt(saldoDiv.dataset.apuestaNum);
+    const apuestaColor = saldoDiv.dataset.apuestaColor;
+    const apuestaFichas = parseInt(saldoDiv.dataset.apuestaFichas);
+
+    const colorGanador = colorNumero(numero);
+    let mensaje = "Número ganador: "+numero+" ("+colorGanador+")\n";
+    let ganancias = 0;
+
+    if(numero === apuestaNum){
+        ganancias += apuestaNum === 0 ? apuestaFichas*40 : apuestaFichas*35;
+    }
+
+    if(apuestaColor && apuestaColor === colorGanador){
+        ganancias += colorGanador === "verde" ? apuestaFichas*40 : apuestaFichas*2;
+    }
+
+    if(ganancias>0){
+        saldo += ganancias;
+        mensaje += "¡Ganaste! Ganaste "+ganancias+" fichas.";
+        document.getElementById("resultadoApuesta").style.color="lime";
+    } else {
+        mensaje += "Perdiste.";
+        document.getElementById("resultadoApuesta").style.color="red";
+    }
+
+    saldoDiv.setAttribute("data-fichas",saldo);
+    saldoDiv.innerText = "Saldo de fichas: "+saldo;
+
+    resultados.push(numero);
+    if(resultados.length>7) resultados.shift();
+
+    const tabla = document.getElementById("tablaResultados");
+    tabla.innerHTML="<tr><th>#</th><th>Número</th></tr>";
+    resultados.forEach((num,idx)=>{
+        const fila = tabla.insertRow(-1);
+        fila.insertCell(0).innerText = idx+1;
+        fila.insertCell(1).innerText = num;
+    });
+}
+
+window.canjearCodigo = function(){
+    const codigo = document.getElementById("codigoSecreto").value.trim();
+    const saldoDiv = document.getElementById("saldo");
+    let saldo = parseInt(saldoDiv.getAttribute("data-fichas"));
+
+    if(codigo === "money-infinite"){
+        saldo += 10000;
+        alert("¡Código exitoso! 10000 fichas añadidas.");
+    } else if(codigo === "money-infinite2"){
+        saldo += 100000;
+        alert("¡Código exitoso! 100000 fichas añadidas.");
+    } else if(codigo === "rojo"){
+        // Activar modo rojo con giro realista
+        codigoRojoActivado = true;
+        const numerosRojos = numeros.filter(n => rojo.includes(n));
+        numeroRojoForzado = numerosRojos[Math.floor(Math.random()*numerosRojos.length)];
+        girando = true;
+        velocidadBola = 0.15 + Math.random()*0.05; 
+        anguloBola = Math.random()*2*Math.PI;
+        alert("¡Código exitoso! La bola caerá en un número ROJO.");
+    } else {
+        alert("Código inválido.");
+    }
+
+    saldoDiv.setAttribute("data-fichas",saldo);
+    saldoDiv.innerText = "Saldo de fichas: "+saldo;
+    document.getElementById("codigoSecreto").value="";
+}
+
+animar();
+})();
+</script>
+
+</body>
+</html>
